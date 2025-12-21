@@ -1,0 +1,101 @@
+{
+  "_comment": "Example configuration file for DNS Speed Test Tool",
+  "_usage": "Copy this file to config.json and customize as needed",
+  
+  "dns_resolvers": [
+    {
+      "ip": "8.8.8.8",
+      "description": "Google Public DNS",
+      "enabled": true
+    },
+    {
+      "ip": "8.8.4.4",
+      "description": "Google Public DNS Secondary",
+      "enabled": true
+    },
+    {
+      "ip": "1.1.1.1",
+      "description": "Cloudflare DNS",
+      "enabled": true
+    },
+    {
+      "ip": "1.0.0.1",
+      "description": "Cloudflare DNS Secondary",
+      "enabled": true
+    },
+    {
+      "ip": "9.9.9.9",
+      "description": "Quad9 DNS",
+      "enabled": true
+    },
+    {
+      "ip": "208.67.222.222",
+      "description": "OpenDNS",
+      "enabled": true
+    },
+    {
+      "ip": "208.67.220.220",
+      "description": "OpenDNS Secondary",
+      "enabled": false
+    },
+    {
+      "ip": "64.6.64.6",
+      "description": "Verisign DNS",
+      "enabled": false
+    },
+    {
+      "ip": "77.88.8.8",
+      "description": "Yandex DNS",
+      "enabled": false
+    },
+    {
+      "ip": "YOUR.DNS.IP.HERE",
+      "description": "Your Custom DNS Server",
+      "enabled": false,
+      "_note": "Replace YOUR.DNS.IP.HERE with your actual DNS server IP"
+    }
+  ],
+  
+  "test_domains": [
+    "example.com",
+    "google.com",
+    "amazon.com",
+    "apple.com",
+    "microsoft.com",
+    "facebook.com",
+    "yahoo.com",
+    "wikipedia.org",
+    "github.com",
+    "stackoverflow.com",
+    "netflix.com",
+    "reddit.com",
+    "linkedin.com",
+    "bing.com",
+    "twitter.com",
+    "instagram.com",
+    "youtube.com",
+    "cloudflare.com",
+    "spotify.com",
+    "zoom.us"
+  ],
+  
+  "settings": {
+    "timeout": 1.0,
+    "_timeout_comment": "Timeout for DNS queries in seconds",
+    
+    "max_retries": 1,
+    "_max_retries_comment": "Number of retries for failed queries",
+    
+    "max_workers": 10,
+    "_max_workers_comment": "Number of parallel workers for testing",
+    
+    "max_consecutive_failures": 3,
+    "_max_consecutive_failures_comment": "Number of consecutive test runs with failures before dropping a resolver",
+    
+    "min_success_rate": 0.5,
+    "_min_success_rate_comment": "Minimum success rate (0.0-1.0) to consider a resolver healthy",
+    
+    "quick_fail_threshold": 3,
+    "_quick_fail_threshold_comment": "Number of consecutive timeouts before skipping remaining domains for a resolver"
+  }
+}

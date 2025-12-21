@@ -1,7 +1,11 @@
-# DNS test output files
+# DNS test output files and sensitive data
 dns_test_history.json
 dns_test.log
 dns_stats.json
+charts/
+
+# User configuration (may contain private DNS IPs and custom domains)
+config.json
 
 # Python
 __pycache__/
@@ -9,6 +13,10 @@ __pycache__/
 *$py.class
 .Python
 env/
+venv/
+ENV/
+env.bak/
+venv.bak/
 build/
 develop-eggs/
 dist/
@@ -23,3 +31,16 @@ var/
 *.egg-info/
 .installed.cfg
 *.egg
+MANIFEST
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# OS files
+Thumbs.db
+desktop.ini

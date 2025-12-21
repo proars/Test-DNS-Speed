@@ -11,17 +11,20 @@ A high-performance DNS resolver benchmarking tool that helps you identify the fa
 - **Real-time Performance Testing**: Measures DNS response times in milliseconds
 - **Parallel Processing**: Tests multiple DNS resolvers simultaneously
 - **Smart Failure Detection**: Automatically identifies and drops unreliable DNS servers
-- **Rich Visualization**: Beautiful progress bars and color-coded results
+- **Rich Visualization**: Beautiful progress bars, color-coded results, and performance charts
+- **Historical Analysis**: Track DNS performance over time with automatic data collection
 - **Comprehensive Analytics**: Statistical analysis including min/max/avg response times
 - **Production-Ready**: Built-in error handling and retry mechanisms
+- **Configurable**: Easy JSON-based configuration for DNS servers and test domains
 
 ## 🌟 Why Choose DNS Speed Test?
 
 - **Infrastructure Optimization**: Perfect for DevOps engineers and system administrators
 - **Network Troubleshooting**: Quickly identify DNS-related performance issues
+- **Performance Monitoring**: Track DNS performance trends with historical charts
 - **Cloud Performance**: Optimize DNS settings for cloud-based applications
 - **ISP Comparison**: Compare DNS performance across different service providers
-- **Latency Monitoring**: Track DNS response times over time
+- **Latency Monitoring**: Visual graphs show DNS response times over time
 
 ## 📊 Technical Details
 
@@ -73,9 +76,68 @@ Run with default settings:
 python main.py
 ```
 
+### Run DNS Speed Test
+
+Run tests with automatic chart generation:
+
+```bash
+python main.py
+```
+
+This will:
+1. Test all DNS resolvers
+2. Save results to history
+3. Generate a comparison chart showing all DNS servers side-by-side
+
+The chart is saved in the `charts/` directory as `dns_comparison_latest.png`.
+
+### Quick Testing (Skip Charts)
+
+If you want to skip chart generation for faster testing:
+
+```bash
+python main.py --no-chart
+```
+
 ### Advanced Configuration
 
-Customize the testing parameters:
+You can customize DNS resolvers and test domains using a `config.json` file:
+
+```json
+{
+  "dns_resolvers": [
+    {
+      "ip": "8.8.8.8",
+      "description": "Google Public DNS",
+      "enabled": true
+    },
+    {
+      "ip": "1.1.1.1",
+      "description": "Cloudflare DNS",
+      "enabled": true
+    }
+  ],
+  "test_domains": [
+    "google.com",
+    "amazon.com",
+    "github.com"
+  ],
+  "settings": {
+    "timeout": 1.0,
+    "max_retries": 1,
+    "max_workers": 10,
+    "max_consecutive_failures": 3,
+    "min_success_rate": 0.5,
+    "quick_fail_threshold": 3
+  }
+}
+```
+
+The tool will automatically load `config.json` if present, otherwise it uses default values.
+
+#### Customizing via Command Line
+
+Command-line arguments override config file settings:
 
 ```bash
 python main.py --timeout 3.0 --retries 3 --workers 15 --max-failures 5
@@ -91,6 +153,46 @@ Available options:
 | `--max-failures` | Failures before dropping resolver | 3 |
 | `--min-success-rate` | Minimum acceptable success rate | 0.5 |
 | `--quick-fail` | Quick fail threshold | 3 |
+| `--config` | Path to config file | config.json |
+| `--no-chart` | Skip chart generation | False |
+| `--no-history` | Don't save results to history | False |
+
+## 📊 Visualization & Charts
+
+The tool includes powerful visualization capabilities to track DNS performance over time.
+
+### Generating Charts
+
+```bash
+# Run test (charts generated automatically)
+python main.py
+
+# Run multiple tests to build history
+python main.py  # Run 1
+python main.py  # Run 2
+python main.py  # Run 3
+
+# Skip chart generation for faster testing
+python main.py --no-chart
+```
+
+### Comparison Chart
+
+**File:** `charts/dns_comparison_latest.png`
+
+**Features:**
+- Side-by-side comparison of all DNS resolvers
+- Two panels: response times and success rates
+- Color-coded by performance (blue=excellent, orange=good, red=slow)
+- Automatic sorting by performance
+- Values displayed directly on bars
+
+### Chart Features
+
+- 🎨 **Color Coding**: Quick visual identification of performance levels
+- 📊 **Statistical Data**: Average response times and success rates
+- 🕐 **Time-stamped**: Shows when the test was performed
+- 💾 **Auto-saved**: Chart saved to `charts/` directory
 
 ## 📈 Example Output
 

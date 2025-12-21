@@ -16,6 +16,10 @@ import os
 import sys
 from statistics import mean, median, stdev
 import logging
+import ipaddress
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
@@ -28,9 +32,11 @@ DEFAULT_MAX_WORKERS = 10  # for parallel processing
 DEFAULT_MAX_CONSECUTIVE_FAILURES = 3  # Number of consecutive test runs with no successful queries before dropping a resolver
 DEFAULT_MIN_SUCCESS_RATE = 0.5  # Minimum success rate (50%) to consider a resolver healthy
 DEFAULT_QUICK_FAIL_THRESHOLD = 3  # Number of quick consecutive timeouts before skipping remaining domains
+CONFIG_FILE = "config.json"  # Configuration file for DNS resolvers and domains
 HISTORY_FILE = "dns_test_history.json"  # File to store test history
 LOG_FILE = "dns_test.log"  # File to store detailed logs
 STATS_FILE = "dns_stats.json"  # File to store historical statistics
+CHARTS_DIR = "charts"  # Directory for storing chart images
 
 # Set up logging
 logging.basicConfig(
@@ -99,18 +105,16 @@ class Statistics:
             timestamp=datetime.now()
         )
 
-# List of DNS resolvers to test
-DNS_RESOLVERS = [
+# Default DNS resolvers (used if config file is missing)
+DEFAULT_DNS_RESOLVERS = [
     DNSResolver('8.8.8.8', 'Google Public DNS'),
     DNSResolver('1.1.1.1', 'Cloudflare DNS'),
     DNSResolver('9.9.9.9', 'Quad9 DNS'),
     DNSResolver('208.67.222.222', 'OpenDNS'),
-    DNSResolver('xxx.xxx.xxx.xxx', 'Custom DNS 1'),
-  
 ]
 
-# Popular domains for testing
-TEST_DOMAINS = [
+# Default domains for testing (used if config file is missing)
+DEFAULT_TEST_DOMAINS = [
     "example.com", "google.com", "amazon.com", "apple.com", "microsoft.com",
     "facebook.com", "yahoo.com", "wikipedia.org", "github.com", "stackoverflow.com",
     "netflix.com", "reddit.com", "linkedin.com", "bing.com", "quora.com",
@@ -122,6 +126,10 @@ TEST_DOMAINS = [
     "booking.com", "airbnb.com", "twitch.tv", "imgur.com", "duckduckgo.com",
     "ikea.com", "hulu.com", "bloomberg.com", "forbes.com", "telegram.org"
 ]
+
+# These will be populated from config file
+DNS_RESOLVERS = []
+TEST_DOMAINS = []
 
 def test_resolver_speed(resolver: DNSResolver, domain: str, config: Config) -> DNSResult:
     """
@@ -163,6 +171,72 @@ def test_resolver_speed(resolver: DNSResolver, domain: str, config: Config) -> D
 
 # Removing duplicate function definition
 
+def validate_ip_address(ip: str) -> bool:
+    """Validate if a string is a valid IP address."""
+    try:
+        ipaddress.ip_address(ip)
+        return True
+    except ValueError:
+        return False
+
+def load_config() -> Tuple[List[DNSResolver], List[str], Config]:
+    """Load configuration from config.json file."""
+    if not os.path.exists(CONFIG_FILE):
+        logging.warning(f"Config file {CONFIG_FILE} not found. Using default values.")
+        return DEFAULT_DNS_RESOLVERS, DEFAULT_TEST_DOMAINS, Config()
+    
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            config_data = json.load(f)
+        
+        # Load DNS resolvers
+        resolvers = []
+        for resolver_data in config_data.get('dns_resolvers', []):
+            if not resolver_data.get('enabled', True):
+                continue
+            
+            ip = resolver_data.get('ip', '').strip()
+            description = resolver_data.get('description', 'Unknown')
+            
+            # Validate IP address
+            if not validate_ip_address(ip):
+                logging.warning(f"Invalid IP address in config: {ip}. Skipping.")
+                continue
+            
+            resolvers.append(DNSResolver(ip, description))
+        
+        # Load test domains
+        domains = config_data.get('test_domains', DEFAULT_TEST_DOMAINS)
+        
+        # Load settings
+        settings = config_data.get('settings', {})
+        config = Config(
+            timeout=settings.get('timeout', DEFAULT_TIMEOUT),
+            max_retries=settings.get('max_retries', DEFAULT_MAX_RETRIES),
+            max_workers=settings.get('max_workers', DEFAULT_MAX_WORKERS),
+            max_consecutive_failures=settings.get('max_consecutive_failures', DEFAULT_MAX_CONSECUTIVE_FAILURES),
+            min_success_rate=settings.get('min_success_rate', DEFAULT_MIN_SUCCESS_RATE),
+            quick_fail_threshold=settings.get('quick_fail_threshold', DEFAULT_QUICK_FAIL_THRESHOLD)
+        )
+        
+        if not resolvers:
+            logging.warning("No valid DNS resolvers found in config. Using defaults.")
+            resolvers = DEFAULT_DNS_RESOLVERS
+        
+        if not domains:
+            logging.warning("No test domains found in config. Using defaults.")
+            domains = DEFAULT_TEST_DOMAINS
+        
+        logging.info(f"Loaded {len(resolvers)} DNS resolvers and {len(domains)} test domains from config.")
+        return resolvers, domains, config
+        
+    except json.JSONDecodeError as e:
+        logging.error(f"Error parsing config file: {e}. Using default values.")
+        return DEFAULT_DNS_RESOLVERS, DEFAULT_TEST_DOMAINS, Config()
+    except Exception as e:
+        logging.error(f"Error loading config file: {e}. Using default values.")
+        return DEFAULT_DNS_RESOLVERS, DEFAULT_TEST_DOMAINS, Config()
+
 def load_test_history() -> Dict[str, int]:
     """Load the test history from file."""
     if os.path.exists(HISTORY_FILE):
@@ -178,27 +252,238 @@ def save_test_history(history: Dict[str, int]) -> None:
     with open(HISTORY_FILE, 'w') as f:
         json.dump(history, f, indent=2)
 
-def parse_arguments() -> Config:
-    """Parse command-line arguments and return configuration."""
+def load_stats_history() -> Dict:
+    """Load historical statistics from file."""
+    if os.path.exists(STATS_FILE):
+        try:
+            with open(STATS_FILE, 'r') as f:
+                return json.load(f)
+        except (json.JSONDecodeError, IOError):
+            return {"test_runs": []}
+    return {"test_runs": []}
+
+def save_stats_history(stats_data: Dict) -> None:
+    """Save historical statistics to file."""
+    with open(STATS_FILE, 'w') as f:
+        json.dump(stats_data, f, indent=2)
+
+def add_test_run_to_history(resolver_stats: Dict[str, Statistics]) -> None:
+    """Add current test run statistics to history."""
+    stats_history = load_stats_history()
+    
+    test_run = {
+        "timestamp": datetime.now().isoformat(),
+        "resolvers": {}
+    }
+    
+    for ip, stats in resolver_stats.items():
+        resolver = next((r for r in DNS_RESOLVERS if r.ip == ip), None)
+        if resolver:
+            test_run["resolvers"][ip] = {
+                "description": resolver.description,
+                "avg_time": stats.avg_time,
+                "min_time": stats.min_time,
+                "max_time": stats.max_time,
+                "success_rate": stats.success_rate,
+                "total_queries": stats.total_queries
+            }
+    
+    stats_history["test_runs"].append(test_run)
+    
+    # Keep only last 100 test runs to avoid file bloat
+    if len(stats_history["test_runs"]) > 100:
+        stats_history["test_runs"] = stats_history["test_runs"][-100:]
+    
+    save_stats_history(stats_history)
+    logging.info(f"Saved test run statistics. Total runs in history: {len(stats_history['test_runs'])}")
+
+def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
+    """Create a performance chart for a specific resolver."""
+    stats_history = load_stats_history()
+    
+    if not stats_history.get("test_runs"):
+        logging.warning("No historical data available for charts")
+        return None
+    
+    # Extract data for this resolver
+    timestamps = []
+    avg_times = []
+    min_times = []
+    max_times = []
+    success_rates = []
+    
+    resolver_name = None
+    for run in stats_history["test_runs"]:
+        if resolver_ip in run["resolvers"]:
+            resolver_data = run["resolvers"][resolver_ip]
+            timestamps.append(datetime.fromisoformat(run["timestamp"]))
+            avg_times.append(resolver_data["avg_time"])
+            min_times.append(resolver_data["min_time"])
+            max_times.append(resolver_data["max_time"])
+            success_rates.append(resolver_data["success_rate"] * 100)
+            if not resolver_name:
+                resolver_name = resolver_data["description"]
+    
+    if not timestamps:
+        logging.warning(f"No data found for resolver {resolver_ip}")
+        return None
+    
+    # Create figure with two subplots
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
+    fig.suptitle(f'DNS Performance History: {resolver_name} ({resolver_ip})', fontsize=14, fontweight='bold')
+    
+    # Plot 1: Response times
+    ax1.plot(timestamps, avg_times, marker='o', linewidth=2, label='Average', color='#2E86AB')
+    ax1.fill_between(timestamps, min_times, max_times, alpha=0.3, color='#A23B72', label='Min-Max Range')
+    ax1.set_ylabel('Response Time (ms)', fontsize=11)
+    ax1.set_title('Response Time Over Time', fontsize=12)
+    ax1.legend(loc='upper left')
+    ax1.grid(True, alpha=0.3)
+    ax1.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d %H:%M'))
+    
+    # Plot 2: Success rate
+    ax2.plot(timestamps, success_rates, marker='s', linewidth=2, color='#F18F01', label='Success Rate')
+    ax2.set_ylabel('Success Rate (%)', fontsize=11)
+    ax2.set_xlabel('Time', fontsize=11)
+    ax2.set_title('Success Rate Over Time', fontsize=12)
+    ax2.set_ylim([0, 105])
+    ax2.axhline(y=100, color='green', linestyle='--', alpha=0.5, label='100% Success')
+    ax2.legend(loc='lower left')
+    ax2.grid(True, alpha=0.3)
+    ax2.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d %H:%M'))
+    
+    # Rotate x-axis labels
+    plt.setp(ax1.xaxis.get_majorticklabels(), rotation=45, ha='right')
+    plt.setp(ax2.xaxis.get_majorticklabels(), rotation=45, ha='right')
+    
+    plt.tight_layout()
+    
+    # Save chart
+    if not output_path:
+        Path(CHARTS_DIR).mkdir(exist_ok=True)
+        safe_name = resolver_ip.replace('.', '_').replace(':', '_')
+        output_path = os.path.join(CHARTS_DIR, f'dns_performance_{safe_name}.png')
+    
+    plt.savefig(output_path, dpi=150, bbox_inches='tight')
+    plt.close()
+    
+    return output_path
+
+def create_comparison_chart(output_path: str = None) -> str:
+    """Create a comparison chart for all resolvers from the latest test."""
+    stats_history = load_stats_history()
+    
+    if not stats_history.get("test_runs"):
+        logging.warning("No historical data available for comparison chart")
+        return None
+    
+    # Get latest test run
+    latest_run = stats_history["test_runs"][-1]
+    
+    # Extract data
+    resolvers = []
+    avg_times = []
+    success_rates = []
+    colors = []
+    
+    for ip, data in sorted(latest_run["resolvers"].items(), key=lambda x: x[1]["avg_time"]):
+        resolvers.append(f"{data['description']}\n({ip})")
+        avg_times.append(data["avg_time"])
+        success_rates.append(data["success_rate"] * 100)
+        # Color based on performance
+        if data["avg_time"] < 15:
+            colors.append('#2E86AB')  # Blue - excellent
+        elif data["avg_time"] < 25:
+            colors.append('#F18F01')  # Orange - good
+        else:
+            colors.append('#C73E1D')  # Red - slow
+    
+    # Create figure
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+    timestamp = datetime.fromisoformat(latest_run["timestamp"]).strftime('%Y-%m-%d %H:%M:%S')
+    fig.suptitle(f'DNS Resolver Comparison (Test Run: {timestamp})', fontsize=14, fontweight='bold')
+    
+    # Plot 1: Average response times
+    bars1 = ax1.barh(resolvers, avg_times, color=colors)
+    ax1.set_xlabel('Average Response Time (ms)', fontsize=11)
+    ax1.set_title('Response Time Comparison', fontsize=12)
+    ax1.grid(True, axis='x', alpha=0.3)
+    
+    # Add value labels on bars
+    for i, (bar, val) in enumerate(zip(bars1, avg_times)):
+        ax1.text(val + 0.5, bar.get_y() + bar.get_height()/2, 
+                f'{val:.2f}ms', va='center', fontsize=9)
+    
+    # Plot 2: Success rates
+    bars2 = ax2.barh(resolvers, success_rates, color='#2E86AB')
+    ax2.set_xlabel('Success Rate (%)', fontsize=11)
+    ax2.set_title('Success Rate Comparison', fontsize=12)
+    ax2.set_xlim([0, 105])
+    ax2.grid(True, axis='x', alpha=0.3)
+    
+    # Add value labels on bars
+    for i, (bar, val) in enumerate(zip(bars2, success_rates)):
+        ax2.text(val + 1, bar.get_y() + bar.get_height()/2, 
+                f'{val:.1f}%', va='center', fontsize=9)
+    
+    plt.tight_layout()
+    
+    # Save chart
+    if not output_path:
+        Path(CHARTS_DIR).mkdir(exist_ok=True)
+        output_path = os.path.join(CHARTS_DIR, 'dns_comparison_latest.png')
+    
+    plt.savefig(output_path, dpi=150, bbox_inches='tight')
+    plt.close()
+    
+    return output_path
+
+def create_all_charts(resolver_stats: Dict[str, Statistics], console: Console) -> List[str]:
+    """Create visualization chart."""
+    created_charts = []
+    
+    try:
+        # Create comparison chart
+        console.print("\n[cyan]📊 Creating comparison chart...[/]")
+        comparison_chart = create_comparison_chart()
+        if comparison_chart:
+            created_charts.append(comparison_chart)
+            console.print(f"[green]✅ Comparison chart saved: {comparison_chart}[/]")
+            console.print(f"\n[green]📁 Chart saved to '{CHARTS_DIR}/' directory[/]")
+        
+    except Exception as e:
+        console.print(f"[yellow]⚠️  Error creating chart: {str(e)}[/]")
+        logging.error(f"Error creating chart: {str(e)}", exc_info=True)
+    
+    return created_charts
+
+def parse_arguments(config: Config) -> Config:
+    """Parse command-line arguments and return configuration (overrides config file)."""
     parser = argparse.ArgumentParser(
         description="DNS Resolver Speed Test Tool",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+    parser.add_argument("--timeout", type=float, default=config.timeout,
                       help="Timeout for DNS queries in seconds")
-    parser.add_argument("--retries", type=int, default=DEFAULT_MAX_RETRIES,
+    parser.add_argument("--retries", type=int, default=config.max_retries,
                       help="Maximum number of retries for failed queries")
-    parser.add_argument("--workers", type=int, default=DEFAULT_MAX_WORKERS,
+    parser.add_argument("--workers", type=int, default=config.max_workers,
                       help="Number of parallel workers")
-    parser.add_argument("--max-failures", type=int, default=DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    parser.add_argument("--max-failures", type=int, default=config.max_consecutive_failures,
                       help="Maximum consecutive failures before dropping resolver")
-    parser.add_argument("--min-success-rate", type=float, default=DEFAULT_MIN_SUCCESS_RATE,
+    parser.add_argument("--min-success-rate", type=float, default=config.min_success_rate,
                       help="Minimum success rate to consider resolver healthy")
-    parser.add_argument("--quick-fail", type=int, default=DEFAULT_QUICK_FAIL_THRESHOLD,
+    parser.add_argument("--quick-fail", type=int, default=config.quick_fail_threshold,
                       help="Number of quick timeouts before skipping remaining domains")
+    parser.add_argument("--config", type=str, default=CONFIG_FILE,
+                      help="Path to configuration file")
+    parser.add_argument("--no-chart", action="store_true",
+                      help="Skip chart generation after testing")
+    parser.add_argument("--no-history", action="store_true",
+                      help="Don't save results to history (charts won't be updated)")
     args = parser.parse_args()
     
-    return Config(
+    config_obj = Config(
         timeout=args.timeout,
         max_retries=args.retries,
         max_workers=args.workers,
@@ -206,6 +491,8 @@ def parse_arguments() -> Config:
         min_success_rate=args.min_success_rate,
         quick_fail_threshold=args.quick_fail
     )
+    
+    return config_obj, not args.no_chart, args.no_history
 
 def should_drop_resolver(ip: str, failure_history: Dict[str, int]) -> bool:
     """Check if a resolver should be dropped based on failure history."""
@@ -262,13 +549,26 @@ def calculate_statistics(results: List[DNSResult]) -> Tuple[Optional[float], int
 
 def main():
     """Main function to run DNS resolver speed tests."""
+    global DNS_RESOLVERS, TEST_DOMAINS
+    
     try:
-        # Parse command line arguments
-        config = parse_arguments()
+        # Load configuration from file
+        dns_resolvers, test_domains, file_config = load_config()
+        
+        # Parse command line arguments (can override file config)
+        config, create_charts, no_history = parse_arguments(file_config)
+        
+        # Update global variables
+        DNS_RESOLVERS = dns_resolvers
+        TEST_DOMAINS = test_domains
         
         # Set up rich console for main output
         console = Console()
         progress_console = Console(stderr=True)  # Separate console for progress
+        
+        # Display configuration info
+        console.print(f"[cyan]Using {len(DNS_RESOLVERS)} DNS resolvers and {len(TEST_DOMAINS)} test domains[/]")
+        console.print(f"[dim]Configuration loaded from: {CONFIG_FILE}[/]\n")
         
         # Load test history
         failure_history = load_test_history()
@@ -389,11 +689,21 @@ def main():
         # Save test history
         save_test_history(failure_history)
         
+        # Save statistics to history for charts
+        if not no_history:
+            add_test_run_to_history(resolver_stats)
+        
+        # Create charts if requested
+        if create_charts:
+            created_charts = create_all_charts(resolver_stats, console)
+            if created_charts:
+                console.print(f"\n[cyan]💡 Tip: Open '{created_charts[0]}' to see DNS comparison[/]")
+        
     except KeyboardInterrupt:
-        console.print("\n[yellow]Test interrupted by user[/]")
+        Console().print("\n[yellow]Test interrupted by user[/]")
         sys.exit(1)
     except Exception as e:
-        console.print(f"\n[red]Error: {str(e)}[/]")
+        Console().print(f"\n[red]Error: {str(e)}[/]")
         logging.error(f"Unexpected error: {str(e)}", exc_info=True)
         sys.exit(1)
 
