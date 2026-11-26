@@ -179,14 +179,14 @@ def validate_ip_address(ip: str) -> bool:
     except ValueError:
         return False
 
-def load_config() -> Tuple[List[DNSResolver], List[str], Config]:
-    """Load configuration from config.json file."""
-    if not os.path.exists(CONFIG_FILE):
-        logging.warning(f"Config file {CONFIG_FILE} not found. Using default values.")
+def load_config(config_path: str = CONFIG_FILE) -> Tuple[List[DNSResolver], List[str], Config]:
+    """Load configuration from a JSON config file (config.json by default)."""
+    if not os.path.exists(config_path):
+        logging.warning(f"Config file {config_path} not found. Using default values.")
         return DEFAULT_DNS_RESOLVERS, DEFAULT_TEST_DOMAINS, Config()
     
     try:
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+        with open(config_path, 'r', encoding='utf-8') as f:
             config_data = json.load(f)
         
         # Load DNS resolvers
@@ -457,7 +457,14 @@ def create_all_charts(resolver_stats: Dict[str, Statistics], console: Console) -
     
     return created_charts
 
-def parse_arguments(config: Config) -> Config:
+def get_config_path() -> str:
+    """Read only --config from the command line, before the config file is loaded."""
+    pre_parser = argparse.ArgumentParser(add_help=False)
+    pre_parser.add_argument("--config", type=str, default=CONFIG_FILE)
+    args, _ = pre_parser.parse_known_args()
+    return args.config
+
+def parse_arguments(config: Config, config_path: str = CONFIG_FILE) -> Config:
     """Parse command-line arguments and return configuration (overrides config file)."""
     parser = argparse.ArgumentParser(
         description="DNS Resolver Speed Test Tool",
@@ -475,7 +482,7 @@ def parse_arguments(config: Config) -> Config:
                       help="Minimum success rate to consider resolver healthy")
     parser.add_argument("--quick-fail", type=int, default=config.quick_fail_threshold,
                       help="Number of quick timeouts before skipping remaining domains")
-    parser.add_argument("--config", type=str, default=CONFIG_FILE,
+    parser.add_argument("--config", type=str, default=config_path,
                       help="Path to configuration file")
     parser.add_argument("--no-chart", action="store_true",
                       help="Skip chart generation after testing")
@@ -494,9 +501,10 @@ def parse_arguments(config: Config) -> Config:
     
     return config_obj, not args.no_chart, args.no_history
 
-def should_drop_resolver(ip: str, failure_history: Dict[str, int]) -> bool:
+def should_drop_resolver(ip: str, failure_history: Dict[str, int],
+                         max_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES) -> bool:
     """Check if a resolver should be dropped based on failure history."""
-    return failure_history.get(ip, 0) >= DEFAULT_MAX_CONSECUTIVE_FAILURES
+    return failure_history.get(ip, 0) >= max_failures
 
 def update_failure_history(ip: str, success: bool, history: Dict[str, int]) -> None:
     """Update the failure history for a resolver."""
@@ -521,7 +529,7 @@ def test_resolver(resolver: DNSResolver, config: Config) -> Tuple[DNSResolver, L
     
     for domain in TEST_DOMAINS:
         # If we've had too many quick failures, skip remaining domains
-        if quick_fail_count >= DEFAULT_QUICK_FAIL_THRESHOLD:
+        if quick_fail_count >= config.quick_fail_threshold:
             logging.warning(f"Skipping remaining domains for {resolver.ip} due to multiple quick failures")
             # Add empty results for remaining domains
             remaining_domains = len(TEST_DOMAINS) - len(results)
@@ -553,10 +561,11 @@ def main():
     
     try:
         # Load configuration from file
-        dns_resolvers, test_domains, file_config = load_config()
+        config_path = get_config_path()
+        dns_resolvers, test_domains, file_config = load_config(config_path)
         
         # Parse command line arguments (can override file config)
-        config, create_charts, no_history = parse_arguments(file_config)
+        config, create_charts, no_history = parse_arguments(file_config, config_path)
         
         # Update global variables
         DNS_RESOLVERS = dns_resolvers
@@ -568,12 +577,13 @@ def main():
         
         # Display configuration info
         console.print(f"[cyan]Using {len(DNS_RESOLVERS)} DNS resolvers and {len(TEST_DOMAINS)} test domains[/]")
-        console.print(f"[dim]Configuration loaded from: {CONFIG_FILE}[/]\n")
+        console.print(f"[dim]Configuration loaded from: {config_path}[/]\n")
         
         # Load test history
         failure_history = load_test_history()
-        active_resolvers = [r for r in DNS_RESOLVERS if not should_drop_resolver(r.ip, failure_history)]
-        dropped_resolvers = [r for r in DNS_RESOLVERS if should_drop_resolver(r.ip, failure_history)]
+        max_failures = config.max_consecutive_failures
+        active_resolvers = [r for r in DNS_RESOLVERS if not should_drop_resolver(r.ip, failure_history, max_failures)]
+        dropped_resolvers = [r for r in DNS_RESOLVERS if should_drop_resolver(r.ip, failure_history, max_failures)]
         
         if dropped_resolvers:
             console.print("[yellow]⚠️  The following DNS resolvers have been dropped due to consistent failures:[/]")
