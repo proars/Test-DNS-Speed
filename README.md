@@ -48,8 +48,7 @@ A high-performance DNS resolver benchmarking tool that helps you identify the fa
 
 ### Prerequisites
 
-- Python 3.x
-- pip (Python package manager)
+- Python 3 with `venv` and `pip` support
 
 ### Getting Started
 
@@ -57,16 +56,20 @@ First, set up the project:
 
 1. Clone the repository:
 
-```bash
-git clone https://github.com/proars/Test-DNS-Speed.git
-cd Test-DNS-Speed
-```
+   ```bash
+   git clone https://github.com/proars/Test-DNS-Speed.git
+   cd Test-DNS-Speed
+   ```
 
-1. Install dependencies:
+2. On macOS or Linux, create and activate a virtual environment, then install the dependencies:
 
-```bash
-pip install -r requirements.txt
-```
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate
+   python -m pip install -r requirements.txt
+   ```
+
+   `python -m pip` runs the active environment’s package installer without requiring a standalone `pip` command. Enter each command without a trailing backslash.
 
 ### Basic Usage
 
