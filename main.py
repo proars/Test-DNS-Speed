@@ -17,8 +17,10 @@ import sys
 from statistics import mean, median, stdev
 import logging
 import ipaddress
+from textwrap import fill
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
+from matplotlib.ticker import MaxNLocator, PercentFormatter
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
@@ -297,7 +299,7 @@ def add_test_run_to_history(resolver_stats: Dict[str, Statistics]) -> None:
     save_stats_history(stats_history)
     logging.info(f"Saved test run statistics. Total runs in history: {len(stats_history['test_runs'])}")
 
-def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
+def create_performance_chart(resolver_ip: str, output_path: Optional[str] = None) -> Optional[str]:
     """Create a performance chart for a specific resolver."""
     stats_history = load_stats_history()
     
@@ -317,9 +319,10 @@ def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
         if resolver_ip in run["resolvers"]:
             resolver_data = run["resolvers"][resolver_ip]
             timestamps.append(datetime.fromisoformat(run["timestamp"]))
-            avg_times.append(resolver_data["avg_time"])
-            min_times.append(resolver_data["min_time"])
-            max_times.append(resolver_data["max_time"])
+            has_response = resolver_data["success_rate"] > 0
+            avg_times.append(resolver_data["avg_time"] if has_response else float('nan'))
+            min_times.append(resolver_data["min_time"] if has_response else float('nan'))
+            max_times.append(resolver_data["max_time"] if has_response else float('nan'))
             success_rates.append(resolver_data["success_rate"] * 100)
             if not resolver_name:
                 resolver_name = resolver_data["description"]
@@ -329,17 +332,21 @@ def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
         return None
     
     # Create figure with two subplots
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
-    fig.suptitle(f'DNS Performance History: {resolver_name} ({resolver_ip})', fontsize=14, fontweight='bold')
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 7), sharex=True, layout='constrained')
+    fig.suptitle(fill(f'DNS Performance History: {resolver_name} ({resolver_ip})', width=70),
+                 fontsize=14, fontweight='bold', parse_math=False)
     
     # Plot 1: Response times
     ax1.plot(timestamps, avg_times, marker='o', linewidth=2, label='Average', color='#2E86AB')
     ax1.fill_between(timestamps, min_times, max_times, alpha=0.3, color='#A23B72', label='Min-Max Range')
     ax1.set_ylabel('Response Time (ms)', fontsize=11)
     ax1.set_title('Response Time Over Time', fontsize=12)
-    ax1.legend(loc='upper left')
+    if any(success_rates):
+        ax1.legend(loc='upper left')
+    else:
+        ax1.text(0.5, 0.5, 'No successful queries', transform=ax1.transAxes, ha='center')
+        ax1.set_ylim(bottom=0)
     ax1.grid(True, alpha=0.3)
-    ax1.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d %H:%M'))
     
     # Plot 2: Success rate
     ax2.plot(timestamps, success_rates, marker='s', linewidth=2, color='#F18F01', label='Success Rate')
@@ -347,16 +354,15 @@ def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
     ax2.set_xlabel('Time', fontsize=11)
     ax2.set_title('Success Rate Over Time', fontsize=12)
     ax2.set_ylim([0, 105])
-    ax2.axhline(y=100, color='green', linestyle='--', alpha=0.5, label='100% Success')
-    ax2.legend(loc='lower left')
+    ax2.set_yticks(range(0, 101, 25))
+    ax2.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
     ax2.grid(True, alpha=0.3)
-    ax2.xaxis.set_major_formatter(mdates.DateFormatter('%Y-%m-%d %H:%M'))
-    
-    # Rotate x-axis labels
-    plt.setp(ax1.xaxis.get_majorticklabels(), rotation=45, ha='right')
-    plt.setp(ax2.xaxis.get_majorticklabels(), rotation=45, ha='right')
-    
-    plt.tight_layout()
+    if len(set(timestamps)) == 1:
+        ax2.set_xticks(timestamps[:1], [timestamps[0].strftime('%Y-%m-%d %H:%M:%S')])
+    else:
+        locator = mdates.AutoDateLocator(minticks=3, maxticks=7)
+        ax2.xaxis.set_major_locator(locator)
+        ax2.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
     
     # Save chart
     if not output_path:
@@ -364,12 +370,14 @@ def create_performance_chart(resolver_ip: str, output_path: str = None) -> str:
         safe_name = resolver_ip.replace('.', '_').replace(':', '_')
         output_path = os.path.join(CHARTS_DIR, f'dns_performance_{safe_name}.png')
     
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    try:
+        fig.savefig(output_path, dpi=150)
+    finally:
+        plt.close(fig)
     
     return output_path
 
-def create_comparison_chart(output_path: str = None) -> str:
+def create_comparison_chart(output_path: Optional[str] = None) -> Optional[str]:
     """Create a comparison chart for all resolvers from the latest test."""
     stats_history = load_stats_history()
     
@@ -377,64 +385,82 @@ def create_comparison_chart(output_path: str = None) -> str:
         logging.warning("No historical data available for comparison chart")
         return None
     
-    # Get latest test run
     latest_run = stats_history["test_runs"][-1]
-    
-    # Extract data
-    resolvers = []
-    avg_times = []
-    success_rates = []
-    colors = []
-    
-    for ip, data in sorted(latest_run["resolvers"].items(), key=lambda x: x[1]["avg_time"]):
-        resolvers.append(f"{data['description']}\n({ip})")
-        avg_times.append(data["avg_time"])
-        success_rates.append(data["success_rate"] * 100)
-        # Color based on performance
-        if data["avg_time"] < 15:
-            colors.append('#2E86AB')  # Blue - excellent
-        elif data["avg_time"] < 25:
-            colors.append('#F18F01')  # Orange - good
-        else:
-            colors.append('#C73E1D')  # Red - slow
-    
-    # Create figure
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+    ranked = sorted(
+        latest_run["resolvers"].items(),
+        key=lambda item: item[1]["avg_time"] if item[1]["success_rate"] > 0 else float('inf'),
+    )
+    if not ranked:
+        logging.warning("No resolver results available for comparison chart")
+        return None
+
+    resolver_labels = [
+        f"{fill(data['description'], width=18)}\n{fill(ip, width=28)}"
+        for ip, data in ranked
+    ]
+    rows = list(range(len(ranked)))
+    response_times = [data['avg_time'] if data['success_rate'] > 0 else 0 for _, data in ranked]
+    success_rates = [data['success_rate'] * 100 for _, data in ranked]
+    lines_per_row = max(label.count('\n') + 1 for label in resolver_labels)
+    height = max(3.3, 1.9 + len(rows) * (0.28 + 0.14 * lines_per_row))
+    fig, (labels, latency, latency_values, success, success_values) = plt.subplots(
+        1, 5, figsize=(12, height), sharey=True, layout='constrained',
+        width_ratios=[3.2, 3, 1.25, 3, 0.85], facecolor='#F5F7FC',
+    )
+    fig.get_layout_engine().set(w_pad=0.16, h_pad=0.15, wspace=0.02)
     timestamp = datetime.fromisoformat(latest_run["timestamp"]).strftime('%Y-%m-%d %H:%M:%S')
-    fig.suptitle(f'DNS Resolver Comparison (Test Run: {timestamp})', fontsize=14, fontweight='bold')
-    
-    # Plot 1: Average response times
-    bars1 = ax1.barh(resolvers, avg_times, color=colors)
-    ax1.set_xlabel('Average Response Time (ms)', fontsize=11)
-    ax1.set_title('Response Time Comparison', fontsize=12)
-    ax1.grid(True, axis='x', alpha=0.3)
-    
-    # Add value labels on bars
-    for i, (bar, val) in enumerate(zip(bars1, avg_times)):
-        ax1.text(val + 0.5, bar.get_y() + bar.get_height()/2, 
-                f'{val:.2f}ms', va='center', fontsize=9)
-    
-    # Plot 2: Success rates
-    bars2 = ax2.barh(resolvers, success_rates, color='#2E86AB')
-    ax2.set_xlabel('Success Rate (%)', fontsize=11)
-    ax2.set_title('Success Rate Comparison', fontsize=12)
-    ax2.set_xlim([0, 105])
-    ax2.grid(True, axis='x', alpha=0.3)
-    
-    # Add value labels on bars
-    for i, (bar, val) in enumerate(zip(bars2, success_rates)):
-        ax2.text(val + 1, bar.get_y() + bar.get_height()/2, 
-                f'{val:.1f}%', va='center', fontsize=9)
-    
-    plt.tight_layout()
+    ink, muted = '#182641', '#4F6078'
+    fig.suptitle('DNS resolver comparison', x=0.02, ha='left',
+                 fontsize=15, fontweight='semibold', color=ink)
+    fig.text(0.98, 1 - 0.15 / height, f'Test run: {timestamp}',
+             ha='right', va='top', fontsize=10, color=muted)
+
+    labels.set_ylim(len(rows) - 0.5, -0.5)
+    for ax in fig.axes:
+        ax.set_facecolor('none')
+        ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    for ax in (labels, latency_values, success_values):
+        ax.set_xticks([])
+    for ax in (latency, success):
+        ax.set_axisbelow(True)
+        ax.grid(axis='x', color='#D8E0EC', linewidth=0.75)
+        ax.tick_params(axis='x', length=0, labelsize=9, colors=muted, pad=6)
+
+    labels.set_title('Resolver', loc='left', color=ink, fontsize=11, fontweight='bold', pad=12)
+    latency.set_title('Average response time', loc='left', color=ink, fontsize=11, fontweight='bold', pad=12)
+    success.set_title('Successful queries', loc='left', color=ink, fontsize=11, fontweight='bold', pad=12)
+    latency.set_xlabel('Milliseconds · lower is faster', color=muted, fontsize=9)
+    latency.set_xlim(0, max(response_times) * 1.05 or 1)
+    latency.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
+    latency.barh(rows, response_times, height=0.48, color='#305DB5')
+    if not any(success_rates):
+        latency.xaxis.set_visible(False)
+
+    success.set_xlim(0, 100)
+    success.set_xticks(range(0, 101, 25))
+    success.xaxis.set_major_formatter(PercentFormatter(100, decimals=0))
+    success.barh(rows, [100] * len(rows), height=0.48, color='#E1E8F2')
+    success.barh(rows, success_rates, height=0.48, color='#14776D')
+
+    # Dedicated value columns keep even the widest labels clear of the bars and axes.
+    for row, label in enumerate(resolver_labels):
+        labels.text(0, row, label, va='center', color=ink, fontsize=10, parse_math=False)
+        response = f'{response_times[row]:,.2f} ms' if success_rates[row] else 'No response'
+        latency_values.text(0.98, row, response, ha='right', va='center', fontsize=9, color=ink)
+        success_values.text(0.98, row, f'{success_rates[row]:.1f}%',
+                            ha='right', va='center', fontsize=9, color=ink)
     
     # Save chart
     if not output_path:
         Path(CHARTS_DIR).mkdir(exist_ok=True)
         output_path = os.path.join(CHARTS_DIR, 'dns_comparison_latest.png')
     
-    plt.savefig(output_path, dpi=150, bbox_inches='tight')
-    plt.close()
+    try:
+        fig.savefig(output_path, dpi=150)
+    finally:
+        plt.close(fig)
     
     return output_path
 
@@ -449,7 +475,6 @@ def create_all_charts(resolver_stats: Dict[str, Statistics], console: Console) -
         if comparison_chart:
             created_charts.append(comparison_chart)
             console.print(f"[green]✅ Comparison chart saved: {comparison_chart}[/]")
-            console.print(f"\n[green]📁 Chart saved to '{CHARTS_DIR}/' directory[/]")
         
     except Exception as e:
         console.print(f"[yellow]⚠️  Error creating chart: {str(e)}[/]")
@@ -704,10 +729,8 @@ def main():
             add_test_run_to_history(resolver_stats)
         
         # Create charts if requested
-        if create_charts:
-            created_charts = create_all_charts(resolver_stats, console)
-            if created_charts:
-                console.print(f"\n[cyan]💡 Tip: Open '{created_charts[0]}' to see DNS comparison[/]")
+        if create_charts and not no_history:
+            create_all_charts(resolver_stats, console)
         
     except KeyboardInterrupt:
         Console().print("\n[yellow]Test interrupted by user[/]")

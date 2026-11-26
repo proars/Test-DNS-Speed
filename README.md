@@ -4,6 +4,8 @@
 [![Python 3.x](https://img.shields.io/badge/python-3.x-blue.svg)](https://www.python.org/downloads/)
 [![GitHub stars](https://img.shields.io/github/stars/proars/Test-DNS-Speed.svg)](https://github.com/proars/Test-DNS-Speed/stargazers)
 
+![CLI summary](docs/images/cli-summary.png)
+
 A high-performance DNS resolver benchmarking tool that helps you identify the fastest DNS servers for your infrastructure. Built with Python, this tool performs concurrent testing of multiple DNS resolvers against popular domains, providing detailed performance metrics and intelligent failure handling.
 
 ## 🎯 Key Features
@@ -181,6 +183,8 @@ python main.py --no-chart
 
 ### Comparison Chart
 
+![Comparison chart](docs/images/dns_comparison.png)
+
 **File:** `charts/dns_comparison_latest.png`
 
 **Features:**
@@ -197,24 +201,6 @@ python main.py --no-chart
 - 🕐 **Time-stamped**: Shows when the test was performed
 - 💾 **Auto-saved**: Chart saved to `charts/` directory
 
-## 📈 Example Output
-
-```plaintext
-Testing DNS resolvers... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100%
-
-✅ 1.1.1.1 (Cloudflare DNS): Average response time: 17.53 ms (15/15 successful queries)
-✅ 8.8.8.8 (Google Public DNS): Average response time: 18.36 ms (15/15 successful queries)
-✅ 9.9.9.9 (Quad9 DNS): Average response time: 16.31 ms (15/15 successful queries)
-❌ Custom DNS: No successful queries (Failed 3 times, 0 attempts remaining)
-
-╭──────────── DNS Resolver Performance Summary ────────────╮
-│         Resolver         │ Min  │ Max  │ Avg  │ Success │
-├────────────────────────┼──────┼──────┼──────┼─────────┤
-│ Cloudflare DNS         │ 14ms │ 24ms │ 17ms │   100%  │
-│ Google Public DNS      │ 13ms │ 26ms │ 18ms │   100%  │
-│ Quad9 DNS             │ 10ms │ 26ms │ 16ms │   100%  │
-╰────────────────────────────────────────────────────────╯
-```
 
 ## 🔧 Advanced Features
 
