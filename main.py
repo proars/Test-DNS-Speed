@@ -9,7 +9,7 @@ import time
 import concurrent.futures
 import json
 import argparse
-from typing import Dict, List, Optional, Tuple, Set, NamedTuple
+from typing import Dict, List, Optional, Tuple, NamedTuple
 from dataclasses import dataclass
 from datetime import datetime
 import os
@@ -19,7 +19,6 @@ import logging
 import ipaddress
 from textwrap import fill
 import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 from pathlib import Path
 from rich.console import Console
@@ -55,6 +54,7 @@ class DNSResult(NamedTuple):
     response_time: Optional[float]
     error: Optional[str]
     timestamp: datetime
+    is_timeout: bool = False
 
 @dataclass
 class Config:
@@ -162,14 +162,16 @@ def test_resolver_speed(resolver: DNSResolver, domain: str, config: Config) -> D
             )
         except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer) as e:
             return DNSResult(None, str(e), datetime.now())
-        except (dns.resolver.Timeout, dns.exception.Timeout) as e:
+        except dns.exception.Timeout:
             if attempt == config.max_retries:
-                return DNSResult(None, f"Timeout after {config.max_retries} retries", datetime.now())
+                return DNSResult(None, f"Timeout after {config.max_retries} retries", datetime.now(), is_timeout=True)
             continue
         except Exception as e:
-            error_msg = f"Error testing {resolver.ip} with {domain}: {str(e)}"
-            logging.error(error_msg)
-            return DNSResult(None, error_msg, datetime.now())
+            if attempt == config.max_retries:
+                error_msg = f"Error testing {resolver.ip} with {domain}: {str(e)}"
+                logging.error(error_msg)
+                return DNSResult(None, error_msg, datetime.now())
+            continue
 
 # Removing duplicate function definition
 
@@ -245,7 +247,7 @@ def load_test_history() -> Dict[str, int]:
         try:
             with open(HISTORY_FILE, 'r') as f:
                 return json.load(f)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, IOError):
             return {}
     return {}
 
@@ -298,84 +300,6 @@ def add_test_run_to_history(resolver_stats: Dict[str, Statistics]) -> None:
     
     save_stats_history(stats_history)
     logging.info(f"Saved test run statistics. Total runs in history: {len(stats_history['test_runs'])}")
-
-def create_performance_chart(resolver_ip: str, output_path: Optional[str] = None) -> Optional[str]:
-    """Create a performance chart for a specific resolver."""
-    stats_history = load_stats_history()
-    
-    if not stats_history.get("test_runs"):
-        logging.warning("No historical data available for charts")
-        return None
-    
-    # Extract data for this resolver
-    timestamps = []
-    avg_times = []
-    min_times = []
-    max_times = []
-    success_rates = []
-    
-    resolver_name = None
-    for run in stats_history["test_runs"]:
-        if resolver_ip in run["resolvers"]:
-            resolver_data = run["resolvers"][resolver_ip]
-            timestamps.append(datetime.fromisoformat(run["timestamp"]))
-            has_response = resolver_data["success_rate"] > 0
-            avg_times.append(resolver_data["avg_time"] if has_response else float('nan'))
-            min_times.append(resolver_data["min_time"] if has_response else float('nan'))
-            max_times.append(resolver_data["max_time"] if has_response else float('nan'))
-            success_rates.append(resolver_data["success_rate"] * 100)
-            if not resolver_name:
-                resolver_name = resolver_data["description"]
-    
-    if not timestamps:
-        logging.warning(f"No data found for resolver {resolver_ip}")
-        return None
-    
-    # Create figure with two subplots
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 7), sharex=True, layout='constrained')
-    fig.suptitle(fill(f'DNS Performance History: {resolver_name} ({resolver_ip})', width=70),
-                 fontsize=14, fontweight='bold', parse_math=False)
-    
-    # Plot 1: Response times
-    ax1.plot(timestamps, avg_times, marker='o', linewidth=2, label='Average', color='#2E86AB')
-    ax1.fill_between(timestamps, min_times, max_times, alpha=0.3, color='#A23B72', label='Min-Max Range')
-    ax1.set_ylabel('Response Time (ms)', fontsize=11)
-    ax1.set_title('Response Time Over Time', fontsize=12)
-    if any(success_rates):
-        ax1.legend(loc='upper left')
-    else:
-        ax1.text(0.5, 0.5, 'No successful queries', transform=ax1.transAxes, ha='center')
-        ax1.set_ylim(bottom=0)
-    ax1.grid(True, alpha=0.3)
-    
-    # Plot 2: Success rate
-    ax2.plot(timestamps, success_rates, marker='s', linewidth=2, color='#F18F01', label='Success Rate')
-    ax2.set_ylabel('Success Rate (%)', fontsize=11)
-    ax2.set_xlabel('Time', fontsize=11)
-    ax2.set_title('Success Rate Over Time', fontsize=12)
-    ax2.set_ylim([0, 105])
-    ax2.set_yticks(range(0, 101, 25))
-    ax2.yaxis.set_major_formatter(PercentFormatter(100, decimals=0))
-    ax2.grid(True, alpha=0.3)
-    if len(set(timestamps)) == 1:
-        ax2.set_xticks(timestamps[:1], [timestamps[0].strftime('%Y-%m-%d %H:%M:%S')])
-    else:
-        locator = mdates.AutoDateLocator(minticks=3, maxticks=7)
-        ax2.xaxis.set_major_locator(locator)
-        ax2.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
-    
-    # Save chart
-    if not output_path:
-        Path(CHARTS_DIR).mkdir(exist_ok=True)
-        safe_name = resolver_ip.replace('.', '_').replace(':', '_')
-        output_path = os.path.join(CHARTS_DIR, f'dns_performance_{safe_name}.png')
-    
-    try:
-        fig.savefig(output_path, dpi=150)
-    finally:
-        plt.close(fig)
-    
-    return output_path
 
 def create_comparison_chart(output_path: Optional[str] = None) -> Optional[str]:
     """Create a comparison chart for all resolvers from the latest test."""
@@ -464,7 +388,7 @@ def create_comparison_chart(output_path: Optional[str] = None) -> Optional[str]:
     
     return output_path
 
-def create_all_charts(resolver_stats: Dict[str, Statistics], console: Console) -> List[str]:
+def create_all_charts(console: Console) -> List[str]:
     """Create visualization chart."""
     created_charts = []
     
@@ -489,7 +413,7 @@ def get_config_path() -> str:
     args, _ = pre_parser.parse_known_args()
     return args.config
 
-def parse_arguments(config: Config, config_path: str = CONFIG_FILE) -> Config:
+def parse_arguments(config: Config, config_path: str = CONFIG_FILE) -> Tuple[Config, bool, bool]:
     """Parse command-line arguments and return configuration (overrides config file)."""
     parser = argparse.ArgumentParser(
         description="DNS Resolver Speed Test Tool",
@@ -566,7 +490,7 @@ def test_resolver(resolver: DNSResolver, config: Config) -> Tuple[DNSResolver, L
         results.append(result)
         
         # Check if this was a timeout failure
-        if result.error and "timeout" in result.error.lower():
+        if result.is_timeout:
             quick_fail_count += 1
         else:
             quick_fail_count = 0  # Reset counter if we get any non-timeout response
@@ -584,6 +508,9 @@ def main():
     """Main function to run DNS resolver speed tests."""
     global DNS_RESOLVERS, TEST_DOMAINS
     
+    no_history = False  # Default; reassigned after argument parsing
+    failure_history: Optional[Dict[str, int]] = None
+    resolver_stats: Dict[str, Statistics] = {}
     try:
         # Load configuration from file
         config_path = get_config_path()
@@ -617,7 +544,6 @@ def main():
             console.print()
         
         all_results: Dict[str, List[DNSResult]] = {}
-        resolver_stats: Dict[str, Statistics] = {}
         console_output = []  # Store results for later display
         
         # Test resolvers in parallel with progress bar
@@ -671,7 +597,14 @@ def main():
                     update_failure_history(resolver.ip, success, failure_history)
                     
                     # Store formatted output
-                    if success:
+                    if success and stats.success_rate < config.min_success_rate:
+                        console_output.append(
+                            f"[yellow]⚠️  {resolver.ip} ({resolver.description}): "
+                            f"Average response time: {avg_time:.2f} ms "
+                            f"({success_count}/{len(TEST_DOMAINS)} successful queries, "
+                            f"below minimum success rate {config.min_success_rate:.0%})[/]"
+                        )
+                    elif success:
                         console_output.append(
                             f"[green]✅ {resolver.ip} ({resolver.description}): "
                             f"Average response time: {avg_time:.2f} ms "
@@ -708,31 +641,49 @@ def main():
         )
         
         for ip, stats in sorted_resolvers:
+            resolver = next(r for r in DNS_RESOLVERS if r.ip == ip)
+            success_cell = f"{stats.success_rate:.1%}"
+            if stats.success_rate < config.min_success_rate:
+                success_cell = f"[red]{success_cell} ⚠[/]"
             if stats.avg_time > 0:
-                resolver = next(r for r in DNS_RESOLVERS if r.ip == ip)
                 table.add_row(
                     f"{ip} ({resolver.description})",
                     f"{stats.min_time:.2f}",
                     f"{stats.max_time:.2f}",
                     f"{stats.avg_time:.2f}",
-                    f"{stats.success_rate:.1%}"
+                    success_cell
+                )
+            else:
+                table.add_row(
+                    f"{ip} ({resolver.description})",
+                    "No response",
+                    "No response",
+                    "No response",
+                    success_cell
                 )
         
         console.print("\n")
         console.print(Panel.fit(table, title="DNS Resolver Performance Summary", padding=(1, 2)))
         
-        # Save test history
-        save_test_history(failure_history)
-        
-        # Save statistics to history for charts
+        # Save test history (skipped with --no-history)
         if not no_history:
+            save_test_history(failure_history)
             add_test_run_to_history(resolver_stats)
         
         # Create charts if requested
         if create_charts and not no_history:
-            create_all_charts(resolver_stats, console)
+            create_all_charts(console)
         
     except KeyboardInterrupt:
+        # Save partial state so failure history and completed results are not lost
+        try:
+            if not no_history:
+                if failure_history is not None:
+                    save_test_history(failure_history)
+                if resolver_stats:
+                    add_test_run_to_history(resolver_stats)
+        except Exception as e:
+            logging.error(f"Failed to save partial results: {e}")
         Console().print("\n[yellow]Test interrupted by user[/]")
         sys.exit(1)
     except Exception as e:

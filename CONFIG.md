@@ -86,8 +86,13 @@ Fine-tune testing behavior:
 | `max_retries` | int | 1 | Number of retry attempts per query |
 | `max_workers` | int | 10 | Parallel workers for testing |
 | `max_consecutive_failures` | int | 3 | Failures before dropping resolver |
-| `min_success_rate` | float | 0.5 | Minimum success rate (0.0-1.0) |
-| `quick_fail_threshold` | int | 3 | Quick failures before skipping domains |
+| `min_success_rate` | float | 0.5 | Success rate (0.0-1.0) below which a resolver is flagged ⚠ in the output; display only, doesn't affect dropping |
+| `quick_fail_threshold` | int | 3 | Consecutive timeouts before skipping remaining domains |
+
+**Notes:**
+
+- `max_retries` applies to timeouts and other errors (e.g. server refusal / SERVFAIL) but not to NXDOMAIN or NoAnswer, which fail immediately. Each query is attempted at most `max_retries` + 1 times.
+- `quick_fail_threshold` counts consecutive query timeouts only; any non-timeout result resets the counter. Once reached, the remaining domains for that resolver are skipped and counted as failures.
 
 ## Common Configurations
 
@@ -188,6 +193,8 @@ python main.py --config my-custom-config.json
 python main.py --timeout 1.5 --retries 2 --max-failures 5
 ```
 
+`--no-history` skips writing `dns_test_history.json` and `dns_stats.json` and also skips chart generation. Without it, Ctrl+C saves partial results (failure history and statistics for resolvers that finished).
+
 ## IP Address Validation
 
 The tool automatically validates IP addresses:
@@ -246,9 +253,10 @@ Invalid addresses are logged and skipped automatically.
 The tool creates these files:
 
 - `config.json` - Your configuration (you create this)
-- `dns_test_history.json` - Failure tracking (auto-created)
+- `dns_test_history.json` - Consecutive-failure tracking used to drop resolvers (auto-created)
 - `dns_test.log` - Detailed logs (auto-created)
-- `dns_stats.json` - Historical data (future feature)
+- `dns_stats.json` - Per-run statistics, last 100 runs (auto-created)
+- `charts/` - Comparison chart, `dns_comparison_latest.png` (auto-created, overwritten each run)
 
 Don't manually edit history/log files - they're managed automatically.
 
@@ -275,7 +283,7 @@ python main.py --config config.json --timeout 2.0 > results.txt
 
 ### Performance Monitoring
 
-Run periodically to track DNS performance over time:
+Run periodically to build per-run statistics in `dns_stats.json` (last 100 runs); each run also regenerates the comparison chart:
 
 ```bash
 # Windows Task Scheduler / Linux cron

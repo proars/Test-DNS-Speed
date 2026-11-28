@@ -13,8 +13,8 @@ A high-performance DNS resolver benchmarking tool that helps you identify the fa
 - **Real-time Performance Testing**: Measures DNS response times in milliseconds
 - **Parallel Processing**: Tests multiple DNS resolvers simultaneously
 - **Smart Failure Detection**: Automatically identifies and drops unreliable DNS servers
-- **Rich Visualization**: Beautiful progress bars, color-coded results, and performance charts
-- **Historical Analysis**: Track DNS performance over time with automatic data collection
+- **Rich Visualization**: Beautiful progress bars, color-coded results, and a comparison chart of the latest run
+- **Historical Analysis**: Automatically saves per-run statistics to `dns_stats.json` (last 100 runs)
 - **Comprehensive Analytics**: Statistical analysis including min/max/avg response times
 - **Production-Ready**: Built-in error handling and retry mechanisms
 - **Configurable**: Easy JSON-based configuration for DNS servers and test domains
@@ -23,10 +23,10 @@ A high-performance DNS resolver benchmarking tool that helps you identify the fa
 
 - **Infrastructure Optimization**: Perfect for DevOps engineers and system administrators
 - **Network Troubleshooting**: Quickly identify DNS-related performance issues
-- **Performance Monitoring**: Track DNS performance trends with historical charts
+- **Performance Monitoring**: Track DNS performance across runs with saved per-run statistics
 - **Cloud Performance**: Optimize DNS settings for cloud-based applications
 - **ISP Comparison**: Compare DNS performance across different service providers
-- **Latency Monitoring**: Visual graphs show DNS response times over time
+- **Latency Monitoring**: Detailed min/max/avg response time metrics for every resolver
 
 ## 📊 Technical Details
 
@@ -40,11 +40,12 @@ A high-performance DNS resolver benchmarking tool that helps you identify the fa
 
 ### Reliability Features
 
-- **Error Recovery**: Automatic retry mechanism for transient failures
+- **Error Recovery**: Automatic retry for timeouts and other transient failures
 - **Failure Tracking**: Persistent tracking of resolver reliability
-- **Quick Fail**: Stops testing unreliable resolvers early
+- **Quick Fail**: Skips remaining domains for a resolver after consecutive query timeouts
 - **Success Rate Analysis**: Calculates resolver health metrics
 - **Detailed Logging**: Comprehensive error and performance logging
+- **Graceful Interruption**: Ctrl+C saves partial results (failure history and statistics for resolvers that finished) unless `--no-history` is set
 
 ## 🚀 Quick Start
 
@@ -95,6 +96,8 @@ This will:
 3. Generate a comparison chart showing all DNS servers side-by-side
 
 The chart is saved in the `charts/` directory as `dns_comparison_latest.png`.
+
+Resolvers with zero successful queries are not hidden: they appear in the summary table with "No response".
 
 ### Quick Testing (Skip Charts)
 
@@ -156,23 +159,26 @@ Available options:
 | `--retries` | Maximum query retries | 1 |
 | `--workers` | Parallel worker count | 10 |
 | `--max-failures` | Failures before dropping resolver | 3 |
-| `--min-success-rate` | Minimum acceptable success rate | 0.5 |
-| `--quick-fail` | Quick fail threshold | 3 |
+| `--min-success-rate` | Resolvers below this success rate are flagged ⚠ in the output (display only, doesn't affect dropping) | 0.5 |
+| `--quick-fail` | Consecutive timeouts before skipping remaining domains | 3 |
 | `--config` | Path to config file | config.json |
 | `--no-chart` | Skip chart generation | False |
-| `--no-history` | Don't save results to history | False |
+| `--no-history` | Don't save results to history (`dns_test_history.json` and `dns_stats.json`) and skip chart generation | False |
+
+Note: retries apply to timeouts and other errors (e.g. server refusal / SERVFAIL) but not to NXDOMAIN or NoAnswer, which fail immediately. Each query is therefore attempted at most `--retries` + 1 times.
 
 ## 📊 Visualization & Charts
 
-The tool includes powerful visualization capabilities to track DNS performance over time.
+The tool generates a comparison chart of the latest test run and saves per-run statistics to `dns_stats.json` (last 100 runs).
 
 ### Generating Charts
 
 ```bash
-# Run test (charts generated automatically)
+# Run a test (comparison chart generated automatically)
 python main.py
 
-# Run multiple tests to build history
+# Run again - the chart is regenerated from the latest run only;
+# per-run statistics accumulate in dns_stats.json (last 100 runs)
 python main.py  # Run 1
 python main.py  # Run 2
 python main.py  # Run 3
@@ -188,15 +194,15 @@ python main.py --no-chart
 **File:** `charts/dns_comparison_latest.png`
 
 **Features:**
-- Side-by-side comparison of all DNS resolvers
-- Two panels: response times and success rates
-- Color-coded by performance (blue=excellent, orange=good, red=slow)
-- Automatic sorting by performance
-- Values displayed directly on bars
+- Side-by-side comparison of all DNS resolvers from the latest run
+- Blue bars for average response time and green bars for success rate (on a gray track)
+- Sorted by average response time, slowest resolvers last
+- Response time and success rate values shown in dedicated columns
+- Resolvers with no successful queries appear with "No response"
 
 ### Chart Features
 
-- 🎨 **Color Coding**: Quick visual identification of performance levels
+- 🎨 **Color Coding**: Blue bars show response time and green bars show success rate
 - 📊 **Statistical Data**: Average response times and success rates
 - 🕐 **Time-stamped**: Shows when the test was performed
 - 💾 **Auto-saved**: Chart saved to `charts/` directory
@@ -238,9 +244,7 @@ Contributions are welcome! Please feel free to submit a Pull Request. For major 
 4. Push to the branch (`git push origin feature/AmazingFeature`)
 5. Open a Pull Request
 
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+Other ways to help: report bugs and suggest features, improve documentation, or share your experience.
 
 ## 🌟 Star the Project
 
@@ -252,13 +256,13 @@ If you find this tool useful, please consider giving it a star on GitHub! It hel
 
 ### Generated Files
 
-- `dns_test_history.json`: Tracks resolver failures and success rates
+- `dns_test_history.json`: Consecutive failed runs per resolver, used to drop unreliable resolvers
 - `dns_test.log`: Detailed error messages and events
-- `dns_stats.json`: Comprehensive resolver statistics including:
-  - Response time metrics (min/max/avg/median)
-  - Standard deviation
+- `dns_stats.json`: Per-run statistics, keeping the last 100 runs, each with:
+  - Average/min/max response time per resolver
   - Success rates
   - Query counts
+- `charts/`: Comparison chart image, `dns_comparison_latest.png` (overwritten on each run)
 
 ### Default Resolvers
 
@@ -272,17 +276,6 @@ The tool comes pre-configured with popular DNS resolvers:
 ## ❓ Learn More
 
 For detailed information about DNS resolver speed testing, visit [How to Test DNS Resolver Speed](https://arstech.net/how-to-test-dns-resolver-speed/)
-
-## 🤝 Contributing
-
-We welcome contributions! Here's how you can help:
-
-- Report bugs and suggest features
-- Improve documentation
-- Submit pull requests
-- Share your experience
-
-Please read our [Contributing Guidelines](CONTRIBUTING.md) for more details.
 
 ## ⚖️ License
 
